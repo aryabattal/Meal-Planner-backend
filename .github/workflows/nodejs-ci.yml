@@ -1,0 +1,113 @@
+name: Node.js CI
+
+# Trigger deployment on every push to main or pull request to main
+# Speed Up Release Times using GitHub Actions | CI/CD
+# Encourage Developer Collaboration
+on:
+  push:
+    # Easy Scalability
+    branches:
+      - main
+
+  # Encourage Developer Collaboration
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node-version: [20]
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      # Reduce Manual Work and Human Errors
+      # By automating repetitive tasks like installing dependencies, building the project, and deploying
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '${{ matrix.node-version }}'
+
+      - name: Authenticate with Google Cloud
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ secrets.GCP_CREDENTIALS }}
+        run: |
+          echo "$GOOGLE_APPLICATION_CREDENTIALS" > gcp-key.json
+          export GOOGLE_APPLICATION_CREDENTIALS=$(pwd)/gcp-key.json
+
+      - name: Install dependencies
+        run: npm install
+
+      - name: Run ESLint
+        run: npx eslint .
+
+      - name: Format Code
+        run: npm run format
+
+      - name: Run Prettier Check
+        run: npm run format:check
+
+      # Run Tests Automatically
+      # Early Error Detection + Improve Product Quality
+      - name: Run tests
+        run: npm run test:unit
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v3
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+
+      - name: Authinticate with Google Cloud
+        uses: google-github-actions/auth@v1
+        with:
+          credentials_json: ${{ secrets.GCP_SA_KEY }}
+
+      - name: Set up Google Cloud SDK
+        uses: google-github-actions/setup-gcloud@v1
+        with:
+          project_id: ${{ secrets.GCP_PROJECT_ID }}
+
+      - name: Authenticate Docker with GCR
+        run: gcloud auth configure-docker
+
+      - name: Build and push Docker image
+        run: |
+          IMAGE_NAME=gcr.io/${{ secrets.GCP_PROJECT_ID }}/meal-planner
+          docker build -t $IMAGE_NAME .
+          docker push $IMAGE_NAME
+
+      - name: Deploy to Cloud Run
+        run: |
+          gcloud run deploy meal-planner \
+            --image gcr.io/${{ secrets.GCP_PROJECT_ID }}/meal-planner \
+            --platform managed \
+            --region europe-west4 \
+            --allow-unauthenticated
+
+      - name: Create pub/sub topics
+        run: |
+          gcloud pubsub topics create meal --project ${{ secrets.GCP_PROJECT_ID }} || true
+          gcloud pubsub topics create plan --project ${{ secrets.GCP_PROJECT_ID }} || true
+
+      - name: Create pub/sub subscriptions
+        run: |
+          gcloud pubsub subscriptions create meal.sub --topic meal --project ${{ secrets.GCP_PROJECT_ID }} || true
+          gcloud pubsub subscriptions create plan.sub --topic plan --project ${{ secrets.GCP_PROJECT_ID }} || true
+
+      - name: Create Cloud Scheduler job check-plan
+        run: |
+          gcloud scheduler jobs create pubsub check-plan \
+            --schedule="*/5 * * * *" \
+            --topic=plan \
+            --message-body='{"message":"data"}' \
+            --project ${{ secrets.GCP_PROJECT_ID }} \
+            --location=europe-west1 || true
+
+      - name: Create BigQuery dataset and table
+        run: |
+          bq --location=europe-west1 mk --dataset curamet-onboarding:meal_plan_ds || true
+          bq mk --table curamet-onboarding:meal_plan_ds.messages "topic:STRING,content:JSON,received_at:TIMESTAMP" || true

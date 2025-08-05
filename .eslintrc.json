@@ -1,0 +1,20 @@
+{
+  "env": {
+    "browser": true,
+    "node": true,
+    "es2021": true,
+    "jest": true // Enable Jest environment for testing
+  },
+  "extends": ["eslint:recommended", "plugin:react/recommended"],
+  "parserOptions": {
+    "ecmaVersion": 12,
+    "sourceType": "module"
+  },
+  "plugins": ["react"],
+  "rules": {
+    "no-unused-vars": "warn", // Warn for unused variables
+    "no-undef": "error", // Error for undefined variables
+    "quotes": ["error", "single"], // Enforce single quotes
+    "semi": ["error", "always"] // Enforce semicolons
+  }
+}
